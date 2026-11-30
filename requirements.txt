@@ -2,3 +2,7 @@ ollama
 python-dotenv
 rich
 piper-tts
+pandas
+matplotlib
+jsonschema
+pytest

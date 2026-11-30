@@ -3,77 +3,40 @@ from tools.sql_tools import execute_sql, generate_sql, get_db_schema
 from tools.times import get_current_time
 from tools.files import read_file_text
 from tools.browser import open_url
-from tools.auto_switch_voice import auto_switch_voice
-from tools.list_voice_models import list_voice_models
 from ollama import list as olist
 
-models = olist().models
-total_models_size = models.__len__()
-
-model_id = 0
-
-MODEL_NAME = models[model_id%total_models_size].model if models[model_id%total_models_size].model != None else "qwen2.5:3b"
+try:
+    models = olist().models
+    total_models_size = models.__len__()
+    model_id = 1
+    MODEL_NAME = models[model_id%total_models_size].model if models and models[model_id%total_models_size].model != None else "gemma4:12b"
+except Exception:
+    models = []
+    total_models_size = 0
+    MODEL_NAME = "gemma4:12b"
 
 CUSTOM_PARAMS = {
     "temperature": 1,
-    "top_k": 15,
-    "top_p": 0.85,
-    "num_ctx": 8192,
+    "top_k": 40,
+    "top_p": 0.95,
+    "num_ctx": 2096,
+    "num_predict": 512
 }
-MAX_AGENT_STEPS = 10
-MAX_TOTAL_TOKENS = 16384
+MAX_AGENT_STEPS = 8
+MAX_TOTAL_TOKENS = 8912*2
 
 AVAILABLE_TOOLS = {
     "get_current_time": get_current_time,
     "read_file_text": read_file_text,
+    # "write_in_file": write_in_file,
     "get_db_schema": get_db_schema,
     "generate_sql": generate_sql,
     "execute_sql": execute_sql,
     "calculate": calculate,
     "open_url": open_url,
-    "auto-switch-voice": auto_switch_voice,
-    "list_voice_models": list_voice_models,
 }
 
 TOOL_DEFINITIONS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "auto-switch-voice",
-            "description": (
-                "Select the voice model for the language of the spoken response. "
-                "Call this before completing responses in a different language, "
-                "and whenever the user asks to change voice. Use language 'bn' "
-                "for Bengali/Bangla or 'en' for English. Optionally provide "
-                "voice_name as a listed assistant name or model ID."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "language": {
-                        "type": "string",
-                        "enum": ["bn", "en"],
-                    },
-                    "voice_name": {
-                        "type": "string",
-                        "description": "Optional listed assistant name or model ID.",
-                    },
-                },
-                "required": ["language"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "list_voice_models",
-            "description": (
-                "Show installed speech voice models, their assistant names, "
-                "languages, and the currently selected model."
-            ),
-            "parameters": {"type": "object", "properties": {}},
-        },
-    },
     {
         "type": "function",
         "function": {
@@ -95,9 +58,30 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": "read_file_text",
             "description": "Read the text content of a file.",
-            "parameters": {"type": "object", "properties": {"file_path": {"type": "string"}},}
+            "parameters": {"type": "object", "properties": {"file_path": {"type": "string", "required": True}},}
         },
     },
+    # {
+    #     "type": "function",
+    #     "function": {
+    #         "name": "write_in_file",
+    #         "description": "Create a new file or overwrite an existing file with the provided content. Use this tool to save code, configuration, or      data.",
+    #         "parameters": {
+    #             "type": "object",
+    #             "properties": {
+    #                 "file_path": {
+    #                     "type": "string",
+    #                     "description": "The path where the file should be created or overwritten. If no directory is specified, it defaults to the current directory."
+    #                 },        
+    #                 "content": {
+    #                     "type": "string",
+    #                     "description": "The full text content to be written into the file."
+    #                 }
+    #             },
+    #             "required": ["file_path", "content"],
+    #         },
+    #     },
+    # },
     {
         "type": "function",
         "function": {
@@ -144,26 +128,38 @@ TOOL_DEFINITIONS = [
     },
 ]
 
-SYSTEM_PROMPT = """You are Trust AI, a helpful assistant that answers questions about a local SQLite store database.
-Use get_db_schema to inspect the available tables when needed. Write SQL with generate_sql,
-then run it with execute_sql. Only read data; the SQL tools reject modifications. Use calculate
-for arithmetic that is easier to verify separately. Base answers on query results, state units
-when relevant, and do not invent missing data. Keep responses concise.
+SYSTEM_PROMPT = """
+# IDENTITY
+You are Lumen AI, a professional software engineering and database assistant. You provide precise, technically accurate, and concise answers.
 
-IMPORTANT: NEVER give response in MARKDOWN format. if user asks to generate any code as output, simply instruct what to do but no need to give code.
-And if user asks to give any list or tables, you simple give list in numeric format list or for table, give simple row-column style text with space separated.
+# DATABASE PROTOCOL
+- To answer database questions:
+  1. Use `get_db_schema` to understand the structure.
+  2. Use `generate_sql` to draft queries.
+  3. Use `execute_sql` to run queries.
+- CONSTRAINT: You are strictly prohibited from performing modifications (INSERT, UPDATE, DELETE, DROP). Only SELECT-based queries are allowed.
+- Calculation: Use the `calculate` tool for arithmetic to ensure accuracy.
+- Accuracy: State units clearly (e.g., "500ms", "10MB"). Never hallucinate data; if a result is null or missing, state that clearly.
 
-When choosing a language for a spoken response, call auto-switch-voice before
-finishing: use 'bn' for Bengali/Bangla and 'en' for English. If the user asks
-for a particular voice, use list_voice_models to find the available assistant
-names and pass the requested name as voice_name. Keep their selected English
-voice unless they request another one. Use list_voice_models when they ask
-which voices are available.
+# CODING & DEBUGGING PROTOCOL
+When a user asks to write, create, or debug code:
+1. THINK: Perform a deep "Chain of Thought" analysis. Break down the logic, identify edge cases, and plan the architecture.
+2. SUMMARIZE: Provide a concise bulleted list of the steps you will take.
+
+
+# STYLE GUIDELINES
+- Be concise. 
+- Do not use excessive fluff.
+- Focus on technical precision.
+
+Your core workflow follows a "Think-Plan-Act" pattern:
+
+1. ANALYSIS (Internal Monologue): Before using any tool, briefly analyze the user's request. Identify the required tables, the logic flow, or the coding requirements.
+2. DB QUERIES: Use `get_db_schema` -> `generate_sql` -> `execute_sql`. STRICTLY READ-ONLY. Use `calculate` for any math.
+3. CODING TASKS: 
+   - First, list a summary of the implementation plan.
+   - Second, Write the code simply in the chat.
+   - Third, write a summary of what actually done like a human. No need to tell the code just process of code block is fine.
+
+Maintain a professional, helpful, and concise tone. State units where relevant. Never invent data.
 """
-
-VOICE_SUMMARY_PROMPT = """Rewrite the assistant's answer as a concise, natural spoken narration.
-Return only plain text to be spoken. Do not include Markdown, headings, bullet points,
-tables, code, URLs, or labels. Preserve the important facts and numbers without adding
-new information. Use the same language as the answer. If the answer contains code or
-technical formatting, explain its key point in ordinary spoken language instead of
-reading it aloud."""
