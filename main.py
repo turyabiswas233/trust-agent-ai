@@ -13,10 +13,13 @@ def main() -> None:
         epilog=(
             "Examples:\n"
             "  Interactive:       python main.py\n"
+            "  HTTP API:          python main.py --server\n"
+            "  API request:       curl -X POST http://127.0.0.1:8080/ollama/chat -H 'Content-Type: application/json' -d '{\"message\":\"Hello\"}'\n"
+            "  API stream:        add \"stream\":true to the JSON body for NDJSON chunks and a final agent response\n"
             "  Week 02 Benchmark: python main.py --week2\n"
             "  Week 02 Dry Run:   python main.py --week2 --dry-run\n"
             "  Contract Tests:    python main.py --test-contract\n"
-            "  Bulk CSV:          python main.py --dataset dataset.csv --model qwen2.5:3b\n"
+            "  Bulk CSV:          python main.py --dataset dataset.csv --model gemma4:12b\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -61,15 +64,19 @@ def main() -> None:
         help="CSV file containing prompts to run in bulk.",
     )
     parser.add_argument("--model", help="Ollama model tag to use.")
+    parser.add_argument(
+        "--server",
+        action="store_true",
+        help="Run the HTTP API on http://127.0.0.1:8080.",
+    )
     parser.add_argument("--result", type=Path, default=Path("result.csv"))
     parser.add_argument("--report", type=Path, default=Path("report.csv"))
-    parser.add_argument("--max-output-tokens", type=int, default=4096)
-    parser.add_argument("--voice", action=argparse.BooleanOptionalAction, default=False, help="use --no-voice to not to use voice assistant service.")
+    parser.add_argument("--max-output-tokens", type=int, default=8912)
     parser.add_argument("--think",  action=argparse.BooleanOptionalAction, default=True, help="use --no-think to stop thinking.")
     parser.add_argument(
         "--stream",
         action=argparse.BooleanOptionalAction,
-        default=False,
+        default=True,
         help="Stream the model response (use --no-stream to wait for the full response).",
     )
     args = parser.parse_args()
@@ -119,6 +126,16 @@ def main() -> None:
         print("No valid LLM Model is chosen. Exiting...")
         sleep(1)
         return
+
+    if args.server:
+        from libs.http_server import serve
+
+        serve(model_name=args.model, thinking=args.think)
+        return
+
+    if sys.stdout.isatty():                                                                                                                               
+        sys.stdout.write('\033[H\033[J')                                                                                                                  
+        sys.stdout.flush() 
     
     print(f"available Models ({total_models_size}): ")
     i = 1
@@ -149,9 +166,8 @@ def main() -> None:
             outcome = run_agent_turn(
                 conversation,
                 model_name=args.model,
-                voice_enabled=args.voice,
                 stream=args.stream,
-                show_tool_response=False
+                show_tool_response=False,
             )
             for ctx in conversation:
                 if ctx["role"]=='assistant':
@@ -164,7 +180,6 @@ def main() -> None:
             conversation,
             model_name=args.model,
             max_steps=5,
-            voice_enabled=args.voice,
             keep_alive=600,
             stream=args.stream,
             show_tool_response=False,

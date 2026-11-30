@@ -147,7 +147,7 @@ def run_all_extractions(
                     "temperature": 0.2,
                     "seed": seed,
                     "num_predict": 512,
-                    "num_ctx": 4096,
+                    "num_ctx": 2048,
                 }
 
                 for notice in notices:

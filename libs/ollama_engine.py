@@ -1,5 +1,6 @@
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 from ollama import ResponseError, chat, list as olist
 
@@ -10,10 +11,8 @@ from libs.model_config import (
     MAX_TOTAL_TOKENS,
     MODEL_NAME,
     TOOL_DEFINITIONS,
-    VOICE_SUMMARY_PROMPT,
 )
 from libs.printer import print_response, print_streamed, print_tool_call
-from libs.voice import speak
 
 def has_model(model_name:str|None) :
     models = olist()
@@ -47,26 +46,6 @@ def _tool_arguments(value: Any) -> dict[str, Any]:
     return parsed
 
 
-def _generate_voice_summary(text: str, model_name: str| None) -> str:
-    if not model_name:
-        return "sorry. no model is provided."
-    response = chat(
-        model=model_name,
-        messages=[
-            {"role": "system", "content": VOICE_SUMMARY_PROMPT},
-            {"role": "user", "content": text},
-        ],
-        stream=False,
-        think=False,
-        options={
-            "temperature": 0.4,
-            "top_k": 10,
-            "top_p": 0.95
-        },
-    )
-    return (response.message.content or "").strip()
-
-
 def run_agent_turn(
     messages: list[dict[str, Any]],
     allowed_tools: dict[str, Any] | None = None,
@@ -77,10 +56,10 @@ def run_agent_turn(
     show_tool_response: bool = False,
     options: dict[str, Any] | None = None,
     keep_alive: int | str | None = None,
-    voice_enabled: bool = False,
-    stream: bool = True,
+    stream: bool = False,
     thinking: bool = False,
     format: str | dict[str, Any] | None = None,
+    on_chunk: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     tools_map = allowed_tools if allowed_tools is not None else AVAILABLE_TOOLS
     tools = [
@@ -93,8 +72,6 @@ def run_agent_turn(
     total_output_tokens = 0
     truncated = False
     final_content = ""
-    voice_summary = ""
-    voice_error: str | None = None
     started_at = time.monotonic()
 
     def outcome(status: str, error: str | None) -> dict[str, Any]:
@@ -107,34 +84,7 @@ def run_agent_turn(
             "latency_s": time.monotonic() - started_at,
             "status": status,
             "error": error,
-            "voice_summary": voice_summary,
-            "voice_error": voice_error,
         }
-
-    def speak_voice_summary() -> None:
-        nonlocal voice_summary, voice_error
-        if not voice_enabled or not final_content:
-            return
-        try:
-            voice_summary = _generate_voice_summary(
-                final_content, model_name or MODEL_NAME
-            )
-        except ResponseError as error:
-            voice_error = f"Ollama voice summary error: {error.error}"
-            if show_output:
-                print(f"\n[Voice Error] {voice_error}")
-            return
-        if not voice_summary:
-            voice_error = "Ollama returned an empty voice summary."
-            if show_output:
-                print(f"\n[Voice Error] {voice_error}")
-            return
-        try:
-            speak(voice_summary)
-        except MemoryError as error:
-            voice_error = f"Voice playback failed: {error}"
-            if show_output:
-                print(f"\n[Voice Error] {voice_error}")
 
     for step in range(max_steps):
         try:
@@ -157,6 +107,8 @@ def run_agent_turn(
                 message, turn_tokens = print_streamed(
                     response,
                     thinking=thinking,
+                    on_chunk=on_chunk,
+                    show_output=show_output,
                 )
             else:
                 message, turn_tokens = print_response(
@@ -193,14 +145,11 @@ def run_agent_turn(
 
         final_content = message.get("content") or ""
         if total_tokens >= max_tokens:
-            if not message.get("tool_calls"):
-                speak_voice_summary()
             if show_output:
                 print(f"Total Token Used: {total_tokens} (cap: {max_tokens})")
             return outcome("token_limit", f"Total token cap of {max_tokens} reached.")
         tool_calls = message.get("tool_calls") or []
         if not tool_calls:
-            speak_voice_summary()
             return outcome("success", None)
         if step + 1 >= max_steps:
             return outcome("max_steps", f"Agent step cap of {max_steps} reached.")

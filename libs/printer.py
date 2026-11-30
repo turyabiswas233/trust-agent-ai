@@ -1,4 +1,7 @@
+from collections.abc import Callable
+
 from libs.chunk_msg import MarkdownTypewriter
+
 
 def print_response(response, show_output: bool = False) -> tuple[dict, int]:
     """Normalize and display one non-streamed Ollama response."""
@@ -31,7 +34,9 @@ def print_response(response, show_output: bool = False) -> tuple[dict, int]:
 
 def print_streamed(
     stream,
-    thinking: bool = False
+    thinking: bool = False,
+    on_chunk: Callable[[str], None] | None = None,
+    show_output: bool = True,
 ) -> tuple[dict, int]:
     """Consumes an Ollama stream, prints tokens live, and returns (message_dict, token_count)."""
     final_text = ""
@@ -49,8 +54,10 @@ def print_streamed(
             thinkings = message.get("thinking") or ""
             content = message.get("content") or ""
             
-            if content:
+            if content and show_output:
                 writer.write(content)
+            if content and on_chunk is not None:
+                on_chunk(content)
                             
             thinking_text += thinkings
             final_text += content
